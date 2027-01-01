@@ -49,23 +49,23 @@ jobs:
           sudo sed -i 's/^#\?PubkeyAuthentication.*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
           sudo systemctl restart ssh || sudo service ssh restart
 
-          # tunel SSH tanpa akaun/token: cuba Serveo dahulu, kemudian Pinggy
+          # tunel SSH tanpa akaun/token: cuba Serveo dahulu, kemudian Pinggy TCP
           echo "=== MESEJ TUNEL ==="
           (ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 \
             -R 0:localhost:22 serveo.net > tunnel-serveo.log 2>&1 &) || true
-          for i in $(seq 1 30); do
-            if grep -qiE "Forwarding|tcp://|serveo\.net:[0-9]+" tunnel-serveo.log 2>/dev/null; then break; fi
+          for i in $(seq 1 20); do
+            if grep -qiE "Forwarding TCP|serveo\.net:[0-9]+" tunnel-serveo.log 2>/dev/null; then break; fi
             sleep 2
           done
           echo "--- tunnel-serveo.log ---"
           cat tunnel-serveo.log || true
-          if ! grep -qiE "Forwarding|tcp://|serveo\.net:[0-9]+" tunnel-serveo.log 2>/dev/null; then
+          if ! grep -qiE "Forwarding TCP|serveo\.net:[0-9]+" tunnel-serveo.log 2>/dev/null; then
             pkill -f "serveo.net" || true
-            echo "--- serveo gagal, cuba pinggy ---"
+            echo "--- serveo gagal, cuba pinggy TCP ---"
             (ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 \
-              -p 443 -R0:localhost:22 a.pinggy.io > tunnel-pinggy.log 2>&1 &) || true
-            for i in $(seq 1 30); do
-              if grep -qiE "tcp://|pinggy\.io:[0-9]+|http" tunnel-pinggy.log 2>/dev/null; then break; fi
+              -p 443 -R0:localhost:22 tcp@free.pinggy.io > tunnel-pinggy.log 2>&1 &) || true
+            for i in $(seq 1 25); do
+              if grep -qiE "tcp://|pinggy\.link:[0-9]+|pinggy\.io:[0-9]+" tunnel-pinggy.log 2>/dev/null; then break; fi
               sleep 2
             done
             echo "--- tunnel-pinggy.log ---"
@@ -73,8 +73,7 @@ jobs:
           fi
           echo "--- endpoint dikesan ---"
           grep -hoE "(tcp://)?[a-zA-Z0-9._-]+\.(serveo\.net|pinggy\.io|pinggy\.link):[0-9]+" \
-            tunnel-serveo.log tunnel-pinggy.log 2>/dev/null || true
-          grep -hoE "ssh -p [0-9]+ [^ ]+" tunnel-serveo.log tunnel-pinggy.log 2>/dev/null || true
+            tunnel-serveo.log tunnel-pinggy.log 2>/dev/null | sort -u || true
 
           echo "=== BUKTI: hostname, kernel, CPU, RAM, disk ==="
           hostname
