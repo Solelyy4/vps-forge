@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   vps:
@@ -34,6 +35,8 @@ jobs:
           sudo chmod 440 /etc/sudoers.d/vpsforge
 
       - name: Cipta user + kunci + tunel
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           USER_NAME="${{ inputs.username || 'vpsforge' }}"
@@ -72,8 +75,16 @@ jobs:
             cat tunnel-pinggy.log || true
           fi
           echo "--- endpoint dikesan ---"
-          grep -hoE "(tcp://)?[a-zA-Z0-9._-]+\.(serveo\.net|pinggy\.io|pinggy\.link):[0-9]+" \
-            tunnel-serveo.log tunnel-pinggy.log 2>/dev/null | sort -u || true
+          ENDPOINT=$(grep -hoE "(tcp://)?[a-zA-Z0-9._-]+\.(serveo\.net|pinggy\.io|pinggy\.link):[0-9]+" \
+            tunnel-serveo.log tunnel-pinggy.log 2>/dev/null | sort -u | head -n 1 || true)
+          echo "$ENDPOINT"
+          if [ -n "$ENDPOINT" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" \
+              --title "ephemeral-vps endpoint" \
+              --body "endpoint: $ENDPOINT
+user: $USER_NAME
+run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" || true
+          fi
 
           echo "=== BUKTI: hostname, kernel, CPU, RAM, disk ==="
           hostname
