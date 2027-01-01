@@ -64,7 +64,12 @@ jobs:
           d = yaml.safe_load(open('bundle/cloud-config.yaml', encoding='utf-8'))
           print(' '.join(d['packages']))
           PY
-          sudo apt-get install -y -qq $(cat /tmp/pkgs.txt)
+          cat /tmp/pkgs.txt
+          # Runner GitHub Actions sudah ada docker/presto; guna --no-install-recommends dan
+          # fallback tanpa docker.io jika konflik pakej runner.
+          sudo apt-get install -y -qq --no-install-recommends $(cat /tmp/pkgs.txt) || \
+            sudo apt-get install -y -qq --no-install-recommends \
+              $(cat /tmp/pkgs.txt | tr ' ' '\n' | grep -v '^docker.io$' | tr '\n' ' ')
           echo "=== sistem sysctl ==="
           sudo mkdir -p /etc/sysctl.d
           sudo sysctl --system >/dev/null 2>&1 || true
