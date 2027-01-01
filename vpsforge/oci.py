@@ -147,6 +147,41 @@ def ensure_ingress_rule(cfg: Dict[str, str], security_list_id: str,
     return {"added": True, "rule": f"{protocol}/{port} from {source}"}
 
 
+def check_capacity(cfg: Dict[str, str], shape: str = "VM.Standard.A1.Flex",
+                    ocpus: Optional[int] = 2,
+                    memory_in_gbs: Optional[int] = 12,
+                    availability_domain: Optional[str] = None) -> str:
+    """Semak kapasiti host melalui create_compute_capacity_report (rasmi).
+
+    Pulangkan availability_status, cth "AVAILABLE" atau "OUT_OF_HOST_CAPACITY".
+    """
+    oci = _load_sdk()
+    cin = oci.core.ComputeClient(cfg)
+    tenancy = cfg["tenancy"]
+    if not availability_domain:
+        ads = oci.identity.IdentityClient(cfg).list_availability_domains(tenancy).data
+        availability_domain = ads[0].name
+    shape_cfg = None
+    if ocpus and memory_in_gbs and shape.startswith("VM.Standard.A1"):
+        shape_cfg = oci.core.models.CapacityReportInstanceShapeConfig(
+            ocpus=float(ocpus), memory_in_gbs=float(memory_in_gbs))
+    details = oci.core.models.CreateComputeCapacityReportDetails(
+        compartment_id=tenancy,
+        availability_domain=availability_domain,
+        shape_availabilities=[
+            oci.core.models.CreateCapacityReportShapeAvailabilityDetails(
+                instance_shape=shape,
+                fault_domain=None,
+                instance_shape_config=shape_cfg,
+            )
+        ],
+    )
+    rep = cin.create_compute_capacity_report(details).data
+    for s in rep.shape_availabilities:
+        return getattr(s, "availability_status", "UNKNOWN")
+    return "UNKNOWN"
+
+
 def find_ubuntu_image(cfg: Dict[str, str], shape: str = "VM.Standard.A1.Flex",
                        version: str = "24.04") -> Optional[Dict[str, str]]:
     """Cari image Ubuntu 24.04 terkini yang serasi dengan shape.

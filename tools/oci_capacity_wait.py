@@ -130,6 +130,26 @@ def main() -> int:
         state["last_attempt_utc"] = now_utc()
         # Rotate saiz setiap percubaan supaya kedua-dua saiz mendapat peluang
         ocpu, mem = sizes[(attempt - 1) % len(sizes)]
+        # Semak laporan kapasiti rasmi dahulu (kurang panggilan launch -> kurang 429)
+        cap_status = None
+        try:
+            cap_status = oci.check_capacity(
+                cfg, shape=args.shape, ocpus=ocpu, memory_in_gbs=mem,
+            )
+        except Exception as e:  # noqa: BLE001
+            log(f"semakan kapasiti gagal ({type(e).__name__}: {str(e)[:120]}), terus cuba launch")
+        state["last_capacity_status"] = cap_status
+        # Setiap 10 percubaan, cuba launch terus walaupun laporan kata tiada (jaga-jaga).
+        if cap_status and cap_status != "AVAILABLE" and (attempt % 10 != 0):
+            last_reason = f"capacity_report:{cap_status}"
+            state["last_reason"] = last_reason
+            log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): laporan kapasiti = {cap_status}")
+            write_state(state_path, state)
+            sleep_s = min(args.max_delay, max(args.min_delay, delay)) + random.uniform(0, 8)
+            log(f"menunggu {sleep_s:.1f}s sebelum semakan seterusnya")
+            time.sleep(sleep_s)
+            delay = min(args.max_delay, delay * 1.15)
+            continue
         try:
             res = oci.launch_instance(
                 cfg,

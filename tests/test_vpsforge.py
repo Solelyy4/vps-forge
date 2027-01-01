@@ -295,6 +295,62 @@ class TestOciHelpers(unittest.TestCase):
         self.assertFalse(oci.is_capacity_error(E("TooManyRequests")))
         self.assertFalse(oci.is_capacity_error(E("NotAuthenticated")))
 
+    def test_check_capacity_with_mock_sdk(self):
+        from unittest import mock
+        from vpsforge import oci
+
+        class FakeShape:
+            availability_status = "AVAILABLE"
+
+        class FakeRep:
+            shape_availabilities = [FakeShape()]
+
+        class FakeDetails:
+            def __init__(self, **kw):
+                self.kw = kw
+
+        class FakeModels:
+            CapacityReportInstanceShapeConfig = staticmethod(lambda **kw: {"cfg": kw})
+            CreateComputeCapacityReportDetails = FakeDetails
+            CreateCapacityReportShapeAvailabilityDetails = staticmethod(lambda **kw: kw)
+
+        class FakeCompute:
+            def __init__(self, cfg):
+                self.cfg = cfg
+
+            def create_compute_capacity_report(self, details):
+                assert details.kw["availability_domain"] == "AD1"
+                return type("R", (), {"data": FakeRep()})()
+
+        class FakeIdent:
+            def __init__(self, cfg):
+                pass
+
+            def list_availability_domains(self, tenancy):
+                return type("R", (), {"data": [type("A", (), {"name": "AD1"})()]})()
+
+        fake_oci = type("FakeOci", (), {
+            "core": type("Core", (), {"ComputeClient": FakeCompute,
+                                       "models": FakeModels}),
+            "identity": type("Ident", (), {"IdentityClient": FakeIdent}),
+        })
+        with mock.patch.object(oci, "_load_sdk", return_value=fake_oci):
+            status = oci.check_capacity({"tenancy": "t"}, shape="VM.Standard.A1.Flex",
+                                          ocpus=2, memory_in_gbs=12)
+        self.assertEqual(status, "AVAILABLE")
+
+        class FakeShapeNo:
+            availability_status = "OUT_OF_HOST_CAPACITY"
+
+        class FakeRepNo:
+            shape_availabilities = [FakeShapeNo()]
+
+        FakeCompute.create_compute_capacity_report = lambda self, details: type("R", (), {"data": FakeRepNo()})()
+        with mock.patch.object(oci, "_load_sdk", return_value=fake_oci):
+            status = oci.check_capacity({"tenancy": "t"}, shape="VM.Standard.A1.Flex",
+                                          ocpus=1, memory_in_gbs=6)
+        self.assertEqual(status, "OUT_OF_HOST_CAPACITY")
+
     def test_cli_has_oci_commands(self):
         from vpsforge.cli import build_parser
         p = build_parser()
