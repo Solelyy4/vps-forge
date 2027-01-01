@@ -148,6 +148,57 @@ class TestCloudInit(unittest.TestCase):
         self.assertIn("MASQUERADE", conf)
         self.assertIn("ip route show default", conf)
 
+    def test_production_profile(self):
+        kp = generate_keypair("t")
+        text = build_cloud_config([kp.public_openssh], production=True)
+        import yaml
+        data = yaml.safe_load(text)
+        paths = {f["path"] for f in data["write_files"]}
+        for must in (
+            "/etc/sysctl.d/99-vpsforge.conf",
+            "/etc/docker/daemon.json",
+            "/etc/fail2ban/jail.d/vpsforge.local",
+            "/etc/apt/apt.conf.d/51vpsforge-unattended",
+            "/usr/local/bin/vpsforge-healthcheck",
+            "/etc/systemd/system/vpsforge-healthcheck.service",
+            "/etc/systemd/system/vpsforge-healthcheck.timer",
+            "/etc/logrotate.d/vpsforge",
+            "/usr/local/bin/vpsforge-keepalive",
+            "/etc/systemd/system/vpsforge-keepalive.service",
+        ):
+            self.assertIn(must, paths, must)
+        self.assertIn("net.ipv4.tcp_congestion_control = bbr", text)
+        self.assertIn('"live-restore": true', text)
+        self.assertIn("systemctl enable --now vpsforge-healthcheck.timer", text)
+        self.assertIn("systemctl enable --now vpsforge-keepalive.service", text)
+
+    def test_production_disabled(self):
+        kp = generate_keypair("t")
+        text = build_cloud_config([kp.public_openssh], production=False)
+        self.assertNotIn("/usr/local/bin/vpsforge-keepalive", text)
+        self.assertNotIn("fail2ban", text)
+        self.assertNotIn("net.ipv4.tcp_congestion_control", text)
+
+    def test_keepalive_disabled_but_production_on(self):
+        kp = generate_keypair("t")
+        text = build_cloud_config([kp.public_openssh], production=True, keepalive=False)
+        self.assertNotIn("/usr/local/bin/vpsforge-keepalive", text)
+        self.assertIn("/etc/sysctl.d/99-vpsforge.conf", text)
+
+    def test_keepalive_script_content(self):
+        from vpsforge.cloudinit import keepalive_script
+        s = keepalive_script(mem_mb=2048, cpu_target_pct=15.0, interval_s=30, backup_keep=5)
+        self.assertIn("MEM_MB=2048", s)
+        self.assertIn("CPU_TARGET=15.0", s)
+        self.assertIn("INTERVAL=30", s)
+        self.assertIn("BACKUP_KEEP=5", s)
+        self.assertIn("hold.py", s)
+        self.assertIn("/var/backups/vpsforge", s)
+        self.assertIn("p95 CPU", s)
+        # tiada perintah rangkaian keluar dalam skrip keepalive
+        self.assertNotIn("curl ", s)
+        self.assertNotIn("wget ", s)
+
 
 class TestBundle(unittest.TestCase):
     def test_full_bundle(self):
@@ -212,6 +263,46 @@ class TestBundle(unittest.TestCase):
         }
         res = validate_cloud_config("#cloud-config\nhostname: x\nusers: []\nruncmd: []\n", schema)
         self.assertTrue(res["ok"], res["errors"])
+
+    def test_manifest_has_production_and_keepalive(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "bundle")
+            s = build_bundle(out, provider_id="oracle", validate=False,
+                              keepalive=True, keepalive_mb=1536, keepalive_cpu_pct=10.0)
+            self.assertTrue(s["production"])
+            self.assertTrue(s["keepalive"]["enabled"])
+            self.assertEqual(s["keepalive"]["mem_mb"], 1536)
+            self.assertEqual(s["keepalive"]["cpu_target_pct"], 10.0)
+            m = json.loads((Path(out) / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(m["keepalive"]["mem_mb"], 1536)
+
+    def test_manifest_keepalive_off(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "bundle")
+            s = build_bundle(out, provider_id="oracle", validate=False, keepalive=False)
+            self.assertFalse(s["keepalive"]["enabled"])
+            cc = (Path(out) / "cloud-config.yaml").read_text(encoding="utf-8")
+            self.assertNotIn("vpsforge-keepalive", cc)
+
+
+class TestOciHelpers(unittest.TestCase):
+    def test_capacity_error_detection(self):
+        from vpsforge import oci
+        class E(Exception):
+            pass
+        self.assertTrue(oci.is_capacity_error(E("Out of host capacity.")))
+        self.assertTrue(oci.is_capacity_error(E("OutOfHostCapacity")))
+        self.assertFalse(oci.is_capacity_error(E("TooManyRequests")))
+        self.assertFalse(oci.is_capacity_error(E("NotAuthenticated")))
+
+    def test_cli_has_oci_commands(self):
+        from vpsforge.cli import build_parser
+        p = build_parser()
+        sub = [a for a in p._actions if getattr(a, "choices", None)]
+        names = set(sub[0].choices.keys())
+        for must in ("oci-overview", "oci-allow", "oci-launch", "oci-status",
+                      "oci-action", "build", "validate", "plan", "endpoint", "catalog"):
+            self.assertIn(must, names)
 
 
 if __name__ == "__main__":

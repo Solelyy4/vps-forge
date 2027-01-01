@@ -57,6 +57,20 @@ jobs:
           print(f"runcmd: {len(d['runcmd'])} baris")
           PY
           shellcheck -s bash -S warning runcmd.sh
+      - name: Validasi skrip keepalive dengan shellcheck
+        run: |
+          python - <<'PY'
+          import yaml
+          d = yaml.safe_load(open('bundle/cloud-config.yaml', encoding='utf-8'))
+          ka = [f for f in d['write_files'] if f['path'] == '/usr/local/bin/vpsforge-keepalive'][0]
+          open('keepalive.sh', 'w', encoding='utf-8').write(ka['content'])
+          hc = [f for f in d['write_files'] if f['path'] == '/usr/local/bin/vpsforge-healthcheck'][0]
+          open('healthcheck.sh', 'w', encoding='utf-8').write(hc['content'])
+          print("keepalive:", len(ka['content']), "bytes; healthcheck:", len(hc['content']), "bytes")
+          PY
+          shellcheck -s bash -S warning keepalive.sh
+          shellcheck -s bash -S warning healthcheck.sh
+
       - name: Validasi konfigurasi WireGuard
         run: |
           sudo install -d -m 700 /etc/wireguard

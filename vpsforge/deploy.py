@@ -106,6 +106,10 @@ def build_bundle(
     ttyd: bool = False,
     code_server: bool = False,
     docker: bool = True,
+    production: bool = True,
+    keepalive: bool = True,
+    keepalive_mb: int = 3072,
+    keepalive_cpu_pct: float = 25.0,
     swap_gb: int = 2,
     endpoint: Optional[str] = None,
     ssh_comment: str = "vpsforge",
@@ -125,6 +129,9 @@ def build_bundle(
         "hostname": hostname,
         "username": username,
         "files": [],
+        "production": bool(production),
+        "keepalive": {"enabled": bool(keepalive and production), "mem_mb": keepalive_mb,
+                       "cpu_target_pct": keepalive_cpu_pct},
         "ttyd": {"enabled": False, "port": 7681, "user": "admin", "password": None},
         "code_server": {"enabled": False, "port": 8080, "password": None},
     }
@@ -202,6 +209,10 @@ def build_bundle(
         code_server=code_server,
         code_server_password=code_server_password,
         docker=docker,
+        production=production,
+        keepalive=keepalive,
+        keepalive_mb=keepalive_mb,
+        keepalive_cpu_pct=keepalive_cpu_pct,
         swap_gb=swap_gb,
     )
     cc_path = out / "cloud-config.yaml"

@@ -51,6 +51,62 @@ python -m vpsforge validate --file my-vps/cloud-config.yaml
 python -m vpsforge endpoint --bundle my-vps --ip 1.2.3.4
 ```
 
+## Ciri production 24/7 (default: ON)
+
+`build` menjana profil production secara lalai. Boleh dimatikan dengan `--no-production` /
+`--no-keepalive`.
+
+| Ciri | Butiran |
+|---|---|
+| sysctl tuning | BBR + fq, buffer TCP 16 MB, `somaxconn=65535`, `file-max=1048576`, `kernel.panic=10` |
+| SSH hardening | `MaxAuthTries 3`, `LoginGraceTime 20`, `AllowUsers <username>`, tiada password |
+| fail2ban | jail sshd, `maxretry=5`, `bantime=1h`, backend systemd |
+| unattended-upgrades | kemas kini keselamatan automatik (tanpa reboot auto) |
+| Docker | `daemon.json`: log rotation 10 MB×3, `live-restore`, ulimit nofile 65535 |
+| Healthcheck | `vpsforge-healthcheck.timer` setiap 5 minit -> `/var/log/vpsforge-health.json` |
+| Keepalive anti-reclaim | `vpsforge-keepalive.service`: ~25% CPU + 3 GB RAM terkomited + backup setiap jam |
+| Backup | `/var/backups/vpsforge/backup-<UTC>.tar.gz`, 7 salinan terakhir, chmod 600 |
+| logrotate | `/var/log/vpsforge-*.log`, mingguan, 8 rotasi |
+
+Pilihan CLI tambahan:
+
+```bash
+python -m vpsforge build --out my-vps --no-keepalive      # tanpa keepalive
+python -m vpsforge build --out my-vps --keepalive-mb 4096 --keepalive-cpu-pct 30
+python -m vpsforge build --out my-vps --no-production    # profil asas sahaja
+```
+
+## Pengurusan OCI (deploy terus dari CLI)
+
+Memerlukan `~/.oci/config` (format OCI CLI) dan `pip install oci`.
+
+```bash
+# Ringkasan tenancy: limit, instance, subnet
+python -m vpsforge oci-overview
+
+# Buka port UDP 51820 (WireGuard) pada security list
+python -m vpsforge oci-allow --protocol 17 --port 51820 --description wireguard
+
+# Cipta VM (dengan retry jika kapasiti tiada)
+python -m vpsforge oci-launch --name vpsforge-1 --shape VM.Standard.A1.Flex \
+  --ocpus 2 --memory-gbs 12 --boot-gb 50 \
+  --ssh-pub my-vps/keys/id_ed25519.pub \
+  --cloud-config my-vps/cloud-config.yaml --attempts 5 --interval 30 --wait
+
+# Penunggu kapasiti tahan-lama (20-90s backoff, 1 jam)
+python tools/oci_capacity_wait.py --name vpsforge-1 --ocpus 2 --memory-gbs 12 \
+  --ssh-pub my-vps/keys/id_ed25519.pub --cloud-config my-vps/cloud-config.yaml \
+  --max-seconds 3600 --state tools/oci_launch_state.json \
+  --log tools/oci_capacity_wait.log --consent
+
+# Status / tindakan
+python -m vpsforge oci-status
+python -m vpsforge oci-status --instance-id <OCID>
+python -m vpsforge oci-action --instance-id <OCID> --action softreset
+```
+
+Panduan penuh operasi 24/7: [`docs/RUNBOOK-OCI-24-7.md`](docs/RUNBOOK-OCI-24-7.md).
+
 ## Langkah bina VPS (ringkas)
 
 1. Pilih penyedia: `python -m vpsforge catalog --kind vps`
@@ -82,11 +138,15 @@ vps-forge/
     deploy.py       # orkestrasi bundle + validasi
     keys.py         # SSH keygen ed25519 -> OpenSSH
     net.py          # WireGuard X25519 + perancangan IP
+    oci.py          # pengurusan OCI (limit, subnet, ingress, image, launch, action)
     cli.py          # antara muka arahan
+  tools/
+    oci_capacity_wait.py   # penunggu kapasiti A1 + state JSON
   tests/
     test_vpsforge.py
   docs/
     KATALOG-FREE-VPS.md
+    RUNBOOK-OCI-24-7.md
 ```
 
 ## Garis panduan keselamatan
@@ -95,3 +155,4 @@ vps-forge/
 - ttyd dan code-server terbuka pada port awam; tukar password (`manifest.json`) atau tutup port
   dengan `sudo ufw delete allow 7681/tcp` selepas selesai.
 - Oracle Always Free boleh tarik balik instance idle (7 hari, p95 CPU<20%, network<20%, memory<20%).
+  Profil production mengekalkan ~25% CPU dan 3 GB memori terkomited supaya syarat idle tidak dipenuhi.
