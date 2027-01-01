@@ -132,15 +132,21 @@ def main() -> int:
         ocpu, mem = sizes[(attempt - 1) % len(sizes)]
         # Semak laporan kapasiti rasmi dahulu (kurang panggilan launch -> kurang 429)
         cap_status = None
+        cap_ok = False
         try:
             cap_status = oci.check_capacity(
                 cfg, shape=args.shape, ocpus=ocpu, memory_in_gbs=mem,
             )
+            cap_ok = True
         except Exception as e:  # noqa: BLE001
-            log(f"semakan kapasiti gagal ({type(e).__name__}: {str(e)[:120]}), terus cuba launch")
+            kind = oci.classify_launch_error(e)
+            if kind in ("capacity", "rate_limit", "transient"):
+                log(f"semakan kapasiti gagal sementara ({type(e).__name__}), terus cuba launch")
+            else:
+                log(f"semakan kapasiti gagal ({type(e).__name__}: {str(e)[:120]}), terus cuba launch")
         state["last_capacity_status"] = cap_status
         # Setiap 10 percubaan, cuba launch terus walaupun laporan kata tiada (jaga-jaga).
-        if cap_status and cap_status != "AVAILABLE" and (attempt % 10 != 0):
+        if cap_ok and cap_status and cap_status != "AVAILABLE" and (attempt % 10 != 0):
             last_reason = f"capacity_report:{cap_status}"
             state["last_reason"] = last_reason
             log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): laporan kapasiti = {cap_status}")
