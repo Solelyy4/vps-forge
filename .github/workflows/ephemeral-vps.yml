@@ -49,21 +49,32 @@ jobs:
           sudo sed -i 's/^#\?PubkeyAuthentication.*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
           sudo systemctl restart ssh || sudo service ssh restart
 
-          # tunel SSH melalui localhost.run (tanpa akaun, tanpa token)
-          ssh-keygen -t ed25519 -N "" -f "$HOME/tunnel_key" -q
-          echo "=== MESEJ TUNEL (cari baris https://... / ssh ... port) ==="
-          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-            -i "$HOME/tunnel_key" -R 0:localhost:22 nokey@localhost.run > tunnel.log 2>&1 &
-          TUNNEL_PID=$!
-          for i in $(seq 1 40); do
-            if grep -qiE "localhost\.run|tunneled with|ssh .*-p [0-9]+" tunnel.log; then break; fi
+          # tunel SSH tanpa akaun/token: cuba Serveo dahulu, kemudian Pinggy
+          echo "=== MESEJ TUNEL ==="
+          (ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 \
+            -R 0:localhost:22 serveo.net > tunnel-serveo.log 2>&1 &) || true
+          for i in $(seq 1 30); do
+            if grep -qiE "Forwarding|tcp://|serveo\.net:[0-9]+" tunnel-serveo.log 2>/dev/null; then break; fi
             sleep 2
           done
-          echo "--- tunnel.log ---"
-          cat tunnel.log
-          echo "--- lipatan ---"
-          grep -oE "[a-zA-Z0-9._-]+\.lhr\.life|ssh [^ ]+@[^ ]+|ssh -R [^ ]+ nokey@localhost\.run" tunnel.log || true
-          grep -oE "[0-9]+\.lhr\.life" tunnel.log | head -n 1 || true
+          echo "--- tunnel-serveo.log ---"
+          cat tunnel-serveo.log || true
+          if ! grep -qiE "Forwarding|tcp://|serveo\.net:[0-9]+" tunnel-serveo.log 2>/dev/null; then
+            pkill -f "serveo.net" || true
+            echo "--- serveo gagal, cuba pinggy ---"
+            (ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 \
+              -p 443 -R0:localhost:22 a.pinggy.io > tunnel-pinggy.log 2>&1 &) || true
+            for i in $(seq 1 30); do
+              if grep -qiE "tcp://|pinggy\.io:[0-9]+|http" tunnel-pinggy.log 2>/dev/null; then break; fi
+              sleep 2
+            done
+            echo "--- tunnel-pinggy.log ---"
+            cat tunnel-pinggy.log || true
+          fi
+          echo "--- endpoint dikesan ---"
+          grep -hoE "(tcp://)?[a-zA-Z0-9._-]+\.(serveo\.net|pinggy\.io|pinggy\.link):[0-9]+" \
+            tunnel-serveo.log tunnel-pinggy.log 2>/dev/null || true
+          grep -hoE "ssh -p [0-9]+ [^ ]+" tunnel-serveo.log tunnel-pinggy.log 2>/dev/null || true
 
           echo "=== BUKTI: hostname, kernel, CPU, RAM, disk ==="
           hostname
@@ -76,4 +87,5 @@ jobs:
 
           echo "=== Mesin hidup selama $MINUTES minit ==="
           sleep $((MINUTES * 60))
-          kill $TUNNEL_PID || true
+          pkill -f "serveo.net" || true
+          pkill -f "pinggy" || true
