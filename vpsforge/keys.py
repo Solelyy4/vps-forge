@@ -96,6 +96,29 @@ def write_keypair(directory: str, name: str = "id_ed25519", comment: str | None 
             f"kunci sudah wujud: {priv_path} (guna overwrite=True untuk ganti)"
         )
     kp = generate_keypair(comment or name)
+    # Di Windows, fail 0400 menjadi read-only / ACL terhad. Cuba buka semula; jika
+    # masih gagal (ACL ntfs), ganti fail lama dengan fail baru.
+    for existing in (priv_path, pub_path):
+        if os.path.exists(existing):
+            try:
+                os.chmod(existing, stat.S_IRUSR | stat.S_IWUSR)
+            except OSError:
+                pass
+            try:
+                with open(existing, "a", encoding="utf-8"):
+                    pass
+            except OSError:
+                try:
+                    os.remove(existing)
+                except OSError:
+                    import subprocess
+
+                    subprocess.run(
+                        ["icacls", existing, "/inheritance:r", "/grant:r",
+                         f"{os.environ.get('USERNAME', 'user')}:(F)"],
+                        check=False, capture_output=True,
+                    )
+                    os.remove(existing)
     with open(priv_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(kp.private_openssh)
     try:

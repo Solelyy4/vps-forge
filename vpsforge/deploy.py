@@ -150,6 +150,7 @@ def build_bundle(
                     "public_key": ck.public,
                     "preshared_key": psk,
                     "address": f"{ip}/32",
+                    "allowed_ips": f"{ip}/32",
                 }
             )
         wg_data = {

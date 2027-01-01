@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 355
     env:
-      SSH_PUBLIC_KEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPppq9ZLoeMRlU1I7hksMNrydjZfvpyS3p+hGbwLn3+Z vpsforge"
+      SSH_PUBLIC_KEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEbA+1Yq8uiQGuFAn9CiSzGAJWStf3aQd8xdWyrwwDBK vpsforge"
     steps:
       - uses: actions/checkout@v4
 

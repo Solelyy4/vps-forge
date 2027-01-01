@@ -168,10 +168,13 @@ class TestBundle(unittest.TestCase):
             self.assertIn("myvps".replace("my", "test"), (p / "README.md").read_text(encoding="utf-8"))
             wg1 = (p / "wg/client-1.conf").read_text(encoding="utf-8")
             self.assertIn("REPLACE_ENDPOINT_IP:51820", wg1)
-            # server conf mesti ada key public client-1
+            # server conf mesti ada key public client-1 dan AllowedIPs /32 berasingan
             srv = s["wg_clients"][0]["public_key"]
             cc = (p / "cloud-config.yaml").read_text(encoding="utf-8")
             self.assertIn(srv, cc)
+            self.assertIn("AllowedIPs = 10.66.66.2/32", cc)
+            self.assertIn("AllowedIPs = 10.66.66.3/32", cc)
+            self.assertNotIn("AllowedIPs = 10.66.66.0/24", cc)
 
     def test_endpoint_replacement(self):
         with tempfile.TemporaryDirectory() as d:
