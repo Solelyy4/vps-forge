@@ -185,6 +185,25 @@ class TestCloudInit(unittest.TestCase):
         self.assertNotIn("/usr/local/bin/vpsforge-keepalive", text)
         self.assertIn("/etc/sysctl.d/99-vpsforge.conf", text)
 
+    def test_healthcheck_auto_recovery(self):
+        kp = generate_keypair("t")
+        text = build_cloud_config([kp.public_openssh], production=True, keepalive=True)
+        import yaml
+        d = yaml.safe_load(text)
+        hc = [f for f in d["write_files"]
+              if f["path"] == "/usr/local/bin/vpsforge-healthcheck"][0]["content"]
+        self.assertIn("RECOVERY_LOG=/var/log/vpsforge-recovery.log", hc)
+        self.assertIn("wg-quick@wg0 docker fail2ban unattended-upgrades ssh", hc)
+        self.assertIn("systemctl restart", hc)
+        self.assertIn("hold.py", hc)
+        # tanpa keepalive, tiada rujukan hold.py
+        text2 = build_cloud_config([kp.public_openssh], production=True, keepalive=False)
+        d2 = yaml.safe_load(text2)
+        hc2 = [f for f in d2["write_files"]
+               if f["path"] == "/usr/local/bin/vpsforge-healthcheck"][0]["content"]
+        self.assertNotIn("hold.py", hc2)
+        self.assertIn("RECOVERY_LOG=/var/log/vpsforge-recovery.log", hc2)
+
     def test_keepalive_script_content(self):
         from vpsforge.cloudinit import keepalive_script
         s = keepalive_script(mem_mb=2048, cpu_target_pct=15.0, interval_s=30, backup_keep=5)

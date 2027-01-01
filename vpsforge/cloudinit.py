@@ -313,10 +313,11 @@ def build_cloud_config(
         )
         write_files += _write_file("/etc/apt/apt.conf.d/51vpsforge-unattended", uu, "0644")
 
-        # Healthcheck script + timer
+        # Healthcheck script + timer (dengan auto-recovery servis kritikal)
         health = (
             "#!/bin/bash\n"
             "# vpsforge healthcheck: tulis status mesin ke /var/log/vpsforge-health.json\n"
+            "# dan pulihkan servis kritikal yang mati (auto-recovery).\n"
             "set -euo pipefail\n"
             "TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)\n"
             "UPTIME=$(cut -d. -f1 /proc/uptime)\n"
@@ -327,7 +328,33 @@ def build_cloud_config(
             "WG=$(command -v wg >/dev/null && wg show interfaces 2>/dev/null | tr '\\n' ' ' || true)\n"
             "printf '{\"time\":\"%s\",\"uptime_s\":%s,\"load\":[%s],\"mem\":%s,\"disk\":%s,\"docker_running\":%s,\"wg\":\"%s\"}\\n' \\\n"
             "  \"$TS\" \"$UPTIME\" \"$LOAD\" \"$MEM\" \"$DISK\" \"$DOCKER\" \"$WG\" > /var/log/vpsforge-health.json\n"
+            "\n"
+            "# Auto-recovery: restart servis kritikal yang enabled tetapi tidak active\n"
+            "RECOVERY_LOG=/var/log/vpsforge-recovery.log\n"
+            "for svc in wg-quick@wg0 docker fail2ban unattended-upgrades ssh; do\n"
+            "  if systemctl is-enabled \"$svc\" >/dev/null 2>&1; then\n"
+            "    if ! systemctl is-active --quiet \"$svc\"; then\n"
+            "      echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) service mati: $svc - cuba restart\" >> \"$RECOVERY_LOG\"\n"
+            "      if systemctl restart \"$svc\" >> \"$RECOVERY_LOG\" 2>&1; then\n"
+            "        echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) pulih: $svc\" >> \"$RECOVERY_LOG\"\n"
+            "      else\n"
+            "        echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) GAGAL pulih: $svc\" >> \"$RECOVERY_LOG\"\n"
+            "      fi\n"
+            "    fi\n"
+            "  fi\n"
+            "done\n"
         )
+        if keepalive:
+            health += (
+                "# Pastikan memori hold keepalive hidup\n"
+                "if [ ! -s /var/lib/vpsforge/keepalive/hold.py ]; then\n"
+                "  # hold.py dicipta oleh vpsforge-keepalive; mulakan servis jika belum\n"
+                "  systemctl start vpsforge-keepalive.service 2>/dev/null || true\n"
+                "elif ! pgrep -f '/var/lib/vpsforge/keepalive/hold.py' >/dev/null 2>&1; then\n"
+                "  echo \"$(date -u +%Y-%m-%dT%H:%M:%SZ) hold.py mati - cuba mula semula\" >> \"$RECOVERY_LOG\"\n"
+                "  nohup python3 /var/lib/vpsforge/keepalive/hold.py 3072 >> \"$RECOVERY_LOG\" 2>&1 &\n"
+                "fi\n"
+            )
         write_files += _write_file("/usr/local/bin/vpsforge-healthcheck", health, "0755")
         health_unit = (
             "[Unit]\n"
