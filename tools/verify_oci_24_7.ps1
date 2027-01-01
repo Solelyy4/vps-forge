@@ -27,12 +27,13 @@ while ((Get-Date) -lt $deadline) {
     if (Test-Path $statePath) {
         try {
             $s = Get-Content $statePath -Raw | ConvertFrom-Json
-            if ($s.status -in @("running", "launched")) {
-                Write-Host "[verify] state = $($s.status)"
+            # Tunggu hingga public_ip tersedia (status "running" atau "launched" + running.public_ip)
+            if ($s.status -eq "running" -or ($s.status -eq "launched" -and $s.running -and $s.running.public_ip)) {
+                Write-Host "[verify] state = $($s.status) ip = $($s.running.public_ip)"
                 $launched = $true
                 break
             }
-            if ($s.status -eq "error" -or $s.status -eq "timeout") {
+            if (($s.status -eq "error" -or $s.status -eq "timeout") -and -not ($s.running -and $s.running.public_ip)) {
                 Write-Host "[verify] state = $($s.status) sebab: $($s.last_reason)"
                 break
             }

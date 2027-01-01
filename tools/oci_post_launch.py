@@ -54,21 +54,52 @@ def update_wg_endpoint(bundle: Path, ip: str, port: int = 51820) -> int:
     return n
 
 
+def resolve_public_ip(state: dict, timeout_s: int = 600) -> tuple:
+    """Ambil public_ip dari state; jika belum ada, tanya OCI API berdasarkan instance id."""
+    running = state.get("running") or state.get("launched") or {}
+    inst_id = running.get("id") or state.get("launched", {}).get("id")
+    ip = running.get("public_ip")
+    if ip:
+        return running, ip
+    if not inst_id:
+        return running, None
+    try:
+        from vpsforge import oci
+    except Exception as e:  # noqa: BLE001
+        print(f"[post-launch] tidak dapat import vpsforge.oci: {e}", file=sys.stderr)
+        return running, None
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            cfg = oci.load_config()
+            ip = oci.get_instance_ip(cfg, inst_id)
+            if ip:
+                running = dict(running)
+                running["public_ip"] = ip
+                return running, ip
+        except Exception as e:  # noqa: BLE001
+            print(f"[post-launch] ralat semasa resolve IP: {type(e).__name__}: {e}",
+                  file=sys.stderr)
+        time.sleep(10)
+    return running, None
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--bundle", default="bundle-oci")
     ap.add_argument("--state", default="tools/oci_launch_state.json")
     ap.add_argument("--out", default="tools/post_launch_evidence.json")
     ap.add_argument("--wait-seconds", type=int, default=1500)
+    ap.add_argument("--resolve-ip-seconds", type=int, default=900)
     ap.add_argument("--port", type=int, default=51820)
     args = ap.parse_args()
 
     bundle = Path(args.bundle)
     state = json.loads(Path(args.state).read_text(encoding="utf-8"))
-    running = state.get("running") or state.get("launched") or {}
-    ip = running.get("public_ip")
+    running, ip = resolve_public_ip(state, timeout_s=args.resolve_ip_seconds)
     if not ip:
-        print("RALAT: tiada public_ip dalam state", file=sys.stderr)
+        print("RALAT: tiada public_ip dalam state dan gagal resolve melalui OCI API",
+              file=sys.stderr)
         return 2
     manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
     user = manifest.get("username", "ubuntu")
