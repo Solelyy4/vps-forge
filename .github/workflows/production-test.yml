@@ -139,6 +139,21 @@ jobs:
           echo "=== memori digunakan oleh hold.py ==="
           ps -o pid,rss,cmd -C python3 | grep hold.py || true
 
+      - name: Bukti - healthcheck auto-recovery (matikan fail2ban, healthcheck hidupkan semula)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo rm -f /var/log/vpsforge-recovery.log
+          sudo systemctl stop fail2ban
+          systemctl is-active fail2ban && { echo "fail2ban masih aktif"; exit 1; } || true
+          echo "fail2ban dimatikan untuk ujian"
+          sudo /usr/local/bin/vpsforge-healthcheck
+          echo "=== recovery log ==="
+          sudo cat /var/log/vpsforge-recovery.log
+          sudo grep -q "pulih: fail2ban" /var/log/vpsforge-recovery.log
+          systemctl is-active fail2ban
+          echo "RECOVERY_OK"
+
       - name: Bukti - backup dijalankan (paksa kiraan ke 60)
         shell: bash
         run: |

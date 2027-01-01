@@ -63,7 +63,7 @@ python -m vpsforge endpoint --bundle my-vps --ip 1.2.3.4
 | fail2ban | jail sshd, `maxretry=5`, `bantime=1h`, backend systemd |
 | unattended-upgrades | kemas kini keselamatan automatik (tanpa reboot auto) |
 | Docker | `daemon.json`: log rotation 10 MB×3, `live-restore`, ulimit nofile 65535 |
-| Healthcheck | `vpsforge-healthcheck.timer` setiap 5 minit -> `/var/log/vpsforge-health.json` |
+| Healthcheck + auto-recovery | `vpsforge-healthcheck.timer` setiap 5 minit -> `/var/log/vpsforge-health.json`; restart `wg-quick@wg0`, `docker`, `fail2ban`, `unattended-upgrades`, `ssh` yang mati -> `/var/log/vpsforge-recovery.log` |
 | Keepalive anti-reclaim | `vpsforge-keepalive.service`: ~25% CPU + 3 GB RAM terkomited + backup setiap jam |
 | Backup | `/var/backups/vpsforge/backup-<UTC>.tar.gz`, 7 salinan terakhir, chmod 600 |
 | logrotate | `/var/log/vpsforge-*.log`, mingguan, 8 rotasi |

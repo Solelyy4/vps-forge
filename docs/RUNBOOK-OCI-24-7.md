@@ -78,6 +78,7 @@ sudo systemctl status wg-quick@wg0 fail2ban unattended-upgrades docker
 sudo ufw status verbose
 sudo wg show
 cat /var/log/vpsforge-health.json
+cat /var/log/vpsforge-recovery.log   # tindakan auto-recovery healthcheck (jika ada)
 ```
 
 ## 4. WireGuard
