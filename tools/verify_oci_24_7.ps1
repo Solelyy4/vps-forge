@@ -11,14 +11,15 @@ param(
     [string]$State = "tools\oci_launch_state.json",
     [string]$Evidence = "tools\post_launch_evidence.json",
     [string]$FinalReport = "tools\oci_final_report.json",
-    [int]$WaitSeconds = 1500
+    [int]$WaitSeconds = 1500,
+    [double]$MaxHours = 13
 )
 
 $ErrorActionPreference = "Stop"
 Set-Location $ProjectDir
 
 $statePath = Join-Path $ProjectDir $State
-$deadline = (Get-Date).AddHours(3)
+$deadline = (Get-Date).AddHours($MaxHours)
 
 Write-Host "[verify] menunggu penunggu kapasiti selesai (maks $(($deadline - (Get-Date)).TotalMinutes.ToString('0')) min) ..."
 
