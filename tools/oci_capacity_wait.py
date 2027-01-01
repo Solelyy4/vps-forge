@@ -50,6 +50,8 @@ def main() -> int:
     ap.add_argument("--shape", default="VM.Standard.A1.Flex")
     ap.add_argument("--ocpus", type=int, default=2)
     ap.add_argument("--memory-gbs", type=int, default=12)
+    ap.add_argument("--fallback-ocpus", type=int, default=1)
+    ap.add_argument("--fallback-memory-gbs", type=int, default=6)
     ap.add_argument("--boot-gb", type=int, default=50)
     ap.add_argument("--ssh-pub", required=True)
     ap.add_argument("--cloud-config", required=True)
@@ -102,6 +104,11 @@ def main() -> int:
         write_state(state_path, state)
         return 0
 
+    # Senarai saiz yang dicuba: saiz utama dahulu, kemudian saiz fallback (jika ada)
+    sizes = [(args.ocpus, args.memory_gbs)]
+    if args.fallback_ocpus and args.fallback_memory_gbs > 0:
+        sizes.append((args.fallback_ocpus, args.fallback_memory_gbs))
+
     start = time.monotonic()
     attempt = 0
     last_reason = ""
@@ -109,8 +116,7 @@ def main() -> int:
     state = {
         "name": args.name,
         "shape": args.shape,
-        "ocpus": args.ocpus,
-        "memory_gbs": args.memory_gbs,
+        "sizes": [{"ocpus": o, "memory_gbs": m} for o, m in sizes],
         "started_utc": now_utc(),
         "status": "trying",
         "attempts": 0,
@@ -122,19 +128,22 @@ def main() -> int:
         attempt += 1
         state["attempts"] = attempt
         state["last_attempt_utc"] = now_utc()
+        # Rotate saiz setiap percubaan supaya kedua-dua saiz mendapat peluang
+        ocpu, mem = sizes[(attempt - 1) % len(sizes)]
         try:
             res = oci.launch_instance(
                 cfg,
                 display_name=args.name,
                 shape=args.shape,
-                ocpus=args.ocpus,
-                memory_in_gbs=args.memory_gbs,
+                ocpus=ocpu,
+                memory_in_gbs=mem,
                 boot_volume_size_in_gbs=args.boot_gb,
                 ssh_public_key=pub_ssh,
                 cloud_config_path=args.cloud_config,
             )
-            log(f"BERJAYA percubaan {attempt}: id={res['id']} state={res['state']}")
+            log(f"BERJAYA percubaan {attempt} ({ocpu} OCPU/{mem} GB): id={res['id']} state={res['state']}")
             state.update({"status": "launched", "launched": res,
+                           "launched_ocpus": ocpu, "launched_memory_gbs": mem,
                            "time": now_utc()})
             write_state(state_path, state)
             if args.wait_running:
@@ -154,14 +163,14 @@ def main() -> int:
             status = getattr(e, "status", None)
             if oci.is_capacity_error(e):
                 last_reason = "out_of_host_capacity"
-                log(f"percubaan {attempt}: kapasiti tiada (500 Out of host capacity)")
+                log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): kapasiti tiada (500 Out of host capacity)")
             elif status == 429 or "TooManyRequests" in msg:
                 last_reason = "too_many_requests"
-                log(f"percubaan {attempt}: 429 TooManyRequests - backoff")
+                log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): 429 TooManyRequests - backoff")
                 delay = min(args.max_delay * 2, max(delay, 45))
             else:
                 last_reason = f"{type(e).__name__}: {msg[:300]}"
-                log(f"percubaan {attempt}: RALAT lain: {last_reason}")
+                log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): RALAT lain: {last_reason}")
             state["last_reason"] = last_reason
             write_state(state_path, state)
             if last_reason.startswith("ServiceError") or (

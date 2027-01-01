@@ -46,7 +46,21 @@ python tools\oci_capacity_wait.py --name vpsforge-1 --ocpus 2 --memory-gbs 12 `
 ```
 
 Jika kapasiti A1 tiada, skrip akan mencuba semula setiap 20–90 saat sehingga berjaya.
-`429 TooManyRequests` ditangani dengan backoff lebih panjang.
+`429 TooManyRequests` ditangani dengan backoff lebih panjang. Skrip juga menyelang-selikan saiz
+2 OCPU/12 GB dan 1 OCPU/6 GB (`--fallback-ocpus` / `--fallback-memory-gbs`) supaya mendapat
+peluang lebih tinggi.
+
+Selepas VM dicipta, jalankan pengesahan automatik (kemas kini endpoint WireGuard, tunggu SSH,
+tunggu cloud-init, semak semua servis) dan simpan bukti:
+
+```powershell
+python tools\oci_post_launch.py --bundle bundle-oci `
+  --state tools\oci_launch_state.json `
+  --out tools\post_launch_evidence.json --wait-seconds 1500
+
+# atau satu perintah yang menunggu penunggu selesai lalu jalankan post-launch:
+powershell -ExecutionPolicy Bypass -File tools\verify_oci_24_7.ps1
+```
 
 ## 3. Sambung SSH
 
