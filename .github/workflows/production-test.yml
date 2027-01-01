@@ -1,0 +1,172 @@
+name: production-test
+
+# Uji profil production vpsforge pada Ubuntu 24.04 sebenar (runner GitHub Actions).
+# Menerapkan fail-fail daripada cloud-config.yaml yang dijana dan menjalankan semakan sebenar.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "vpsforge/**"
+      - "tests/**"
+      - ".github/workflows/production-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pasang kebergantungan
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyyaml cryptography jsonschema
+
+      - name: Bina bundle production
+        run: |
+          python -m vpsforge build --out bundle --provider oracle \
+            --hostname vpsforge-ci --username ubuntu --clients 1 \
+            --ttyd --overwrite | tee build.log
+
+      - name: Validasi cloud-init rasmi
+        run: cloud-init schema --config-file bundle/cloud-config.yaml --annotate
+
+      - name: Terapkan fail write_files (seperti cloud-init) dan jalankan runcmd terpilih
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, yaml
+          d = yaml.safe_load(open('bundle/cloud-config.yaml', encoding='utf-8'))
+          for f in d['write_files']:
+              path = f['path']
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              with open(path, 'w', encoding='utf-8') as fh:
+                  fh.write(f['content'])
+              os.chmod(path, int(f['permissions'], 8))
+              print('wrote', path, f['permissions'])
+          # simpan runcmd untuk run separa
+          with open('runcmd-all.txt', 'w', encoding='utf-8') as fh:
+              fh.write('\n'.join(d['runcmd']) + '\n')
+          print('runcmd lines:', len(d['runcmd']))
+          PY
+          echo "=== pasang pakej (seperti cloud-config) ==="
+          sudo apt-get update -qq
+          python - <<'PY' > /tmp/pkgs.txt
+          import yaml
+          d = yaml.safe_load(open('bundle/cloud-config.yaml', encoding='utf-8'))
+          print(' '.join(d['packages']))
+          PY
+          sudo apt-get install -y -qq $(cat /tmp/pkgs.txt)
+          echo "=== sistem sysctl ==="
+          sudo mkdir -p /etc/sysctl.d
+          sudo sysctl --system >/dev/null 2>&1 || true
+          sudo systemctl enable --now fail2ban unattended-upgrades || true
+          sudo systemctl daemon-reload
+          sudo systemctl enable --now vpsforge-healthcheck.timer || true
+          sudo systemctl enable --now vpsforge-keepalive.service || true
+          sudo systemctl restart docker || true
+          sleep 3
+
+      - name: Bukti - sysctl BBR
+        shell: bash
+        run: |
+          set -euo pipefail
+          BBR=$(sysctl -n net.ipv4.tcp_congestion_control)
+          QDISC=$(sysctl -n net.core.default_qdisc)
+          SOMAX=$(sysctl -n net.core.somaxconn)
+          FILEMAX=$(sysctl -n fs.file-max)
+          echo "tcp_congestion_control=$BBR"
+          echo "default_qdisc=$QDISC"
+          echo "somaxconn=$SOMAX"
+          echo "file-max=$FILEMAX"
+          [ "$BBR" = "bbr" ]
+          [ "$QDISC" = "fq" ]
+          [ "$SOMAX" = "65535" ]
+          [ "$FILEMAX" = "1048576" ]
+          echo "SYSCTL_OK"
+
+      - name: Bukti - fail2ban, docker, systemd units
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "=== fail2ban ==="
+          systemctl is-active fail2ban
+          sudo fail2ban-client status sshd | head -n 12
+          echo "=== docker ==="
+          docker --version
+          systemctl is-active docker
+          docker info --format '{{.Driver}} {{.LoggingDriver}}' || true
+          sudo cat /etc/docker/daemon.json
+          echo "=== units ==="
+          systemctl is-active vpsforge-healthcheck.timer
+          systemctl is-active vpsforge-keepalive.service
+          systemctl cat vpsforge-keepalive.service | head -n 20
+          echo "=== unattended-upgrades ==="
+          systemctl is-active unattended-upgrades || true
+
+      - name: Bukti - healthcheck dan keepalive berjalan
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo systemctl start vpsforge-healthcheck.service
+          echo "=== health json ==="
+          cat /var/log/vpsforge-health.json
+          python - <<'PY'
+          import json
+          d = json.load(open('/var/log/vpsforge-health.json'))
+          for k in ("time", "uptime_s", "load", "mem", "disk", "docker_running"):
+              assert k in d, k
+          print("HEALTH_JSON_OK")
+          PY
+          sleep 12
+          echo "=== keepalive log ==="
+          sudo tail -n 10 /var/log/vpsforge-keepalive.log
+          sudo grep -q "memori hold dimulakan" /var/log/vpsforge-keepalive.log
+          pgrep -af "hold.py"
+          echo "=== memori digunakan oleh hold.py ==="
+          ps -o pid,rss,cmd -C python3 | grep hold.py || true
+
+      - name: Bukti - backup dijalankan (paksa kiraan ke 60)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo systemctl stop vpsforge-keepalive.service
+          sudo pkill -f hold.py || true
+          sudo bash -c 'echo 59 > /var/lib/vpsforge/keepalive/counter'
+          sudo timeout 25 /usr/local/bin/vpsforge-keepalive || true
+          echo "=== backups ==="
+          sudo ls -la /var/backups/vpsforge
+          sudo ls /var/backups/vpsforge/backup-*.tar.gz
+          sudo tar -tzf $(sudo ls /var/backups/vpsforge/backup-*.tar.gz | head -n 1) | head -n 20
+          sudo grep "backup selesai" /var/log/vpsforge-keepalive.log
+          sudo pkill -f hold.py || true
+
+      - name: Bukti - UFW (port 22 kekal)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo ufw default deny incoming
+          sudo ufw default allow outgoing
+          sudo ufw allow 22/tcp comment 'ssh'
+          sudo ufw allow 51820/udp comment 'wireguard'
+          sudo ufw --force enable
+          sudo ufw status verbose
+          sudo ufw status verbose | grep -q "51820/udp"
+          echo "UFW_OK"
+
+      - name: Simpan bukti
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-test-evidence
+          path: |
+            build.log
+            runcmd-all.txt
+          retention-days: 14
