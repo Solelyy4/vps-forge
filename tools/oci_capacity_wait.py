@@ -180,24 +180,25 @@ def main() -> int:
             return 0
         except Exception as e:  # noqa: BLE001
             msg = str(e)
-            status = getattr(e, "status", None)
-            if oci.is_capacity_error(e):
+            kind = oci.classify_launch_error(e)
+            if kind == "capacity":
                 last_reason = "out_of_host_capacity"
                 log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): kapasiti tiada (500 Out of host capacity)")
-            elif status == 429 or "TooManyRequests" in msg:
+            elif kind == "rate_limit":
                 last_reason = "too_many_requests"
                 log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): 429 TooManyRequests - backoff")
                 delay = min(args.max_delay * 2, max(delay, 45))
+            elif kind == "transient":
+                last_reason = f"transient:{type(e).__name__}"
+                log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): ralat sementara ({type(e).__name__}) - cuba semula")
             else:
                 last_reason = f"{type(e).__name__}: {msg[:300]}"
-                log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): RALAT lain: {last_reason}")
+                log(f"percubaan {attempt} ({ocpu} OCPU/{mem} GB): RALAT muktamad: {last_reason}")
             state["last_reason"] = last_reason
+            state["last_error_kind"] = kind
             write_state(state_path, state)
-            if last_reason.startswith("ServiceError") or (
-                not oci.is_capacity_error(e) and status != 429
-                and "TooManyRequests" not in msg
-            ):
-                # Ralat bukan kapasiti/rate-limit: berhenti dan lapor
+            if kind == "fatal":
+                # Ralat kebenaran/konfigurasi: berhenti dan lapor
                 state["status"] = "error"
                 state["finished_utc"] = now_utc()
                 write_state(state_path, state)

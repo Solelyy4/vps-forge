@@ -295,6 +295,27 @@ class TestOciHelpers(unittest.TestCase):
         self.assertFalse(oci.is_capacity_error(E("TooManyRequests")))
         self.assertFalse(oci.is_capacity_error(E("NotAuthenticated")))
 
+    def test_classify_launch_error(self):
+        from vpsforge import oci
+        class E(Exception):
+            pass
+        self.assertEqual(oci.classify_launch_error(E("Out of host capacity.")), "capacity")
+        self.assertEqual(oci.classify_launch_error(E("TooManyRequests")), "rate_limit")
+        self.assertEqual(oci.classify_launch_error(E("Connection aborted: 10053")), "transient")
+        self.assertEqual(oci.classify_launch_error(E("Read timed out")), "transient")
+        self.assertEqual(oci.classify_launch_error(E("NotAuthenticated")), "fatal")
+        self.assertEqual(oci.classify_launch_error(E("NotAuthorizedOrNotFound")), "fatal")
+        class ReqErr(E):
+            pass
+        ReqErr.__name__ = "RequestException"
+        self.assertEqual(oci.classify_launch_error(ReqErr("boom")), "transient")
+        class SvcErr(E):
+            status = 503
+        self.assertEqual(oci.classify_launch_error(SvcErr("Service Unavailable")), "transient")
+        class Svc429(E):
+            status = 429
+        self.assertEqual(oci.classify_launch_error(Svc429("slow down")), "rate_limit")
+
     def test_check_capacity_with_mock_sdk(self):
         from unittest import mock
         from vpsforge import oci

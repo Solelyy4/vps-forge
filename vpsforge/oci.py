@@ -339,3 +339,38 @@ def instance_action(cfg: Dict[str, str], instance_id: str, action: str) -> Dict[
 def is_capacity_error(exc: Exception) -> bool:
     msg = str(exc).lower()
     return "out of host capacity" in msg or "outofhostcapacity" in msg
+
+
+_TRANSIENT_NAMES = (
+    "RequestException", "ConnectionError", "ConnectionAbortedError",
+    "ConnectionResetError", "Timeout", "ReadTimeout", "ConnectTimeout",
+    "ProtocolError", "ChunkedEncodingError", "RemoteDisconnected",
+)
+_TRANSIENT_PHRASES = (
+    "connection aborted", "connection reset", "max retries exceeded",
+    "timed out", "timeout", "temporarily unavailable", "econnreset",
+    "econnaborted", "remote end closed", "unexpected eof", "50001",
+)
+
+
+def classify_launch_error(exc: Exception) -> str:
+    """Kelas ralat launch_instance -> "capacity" | "rate_limit" | "transient" | "fatal".
+
+    - capacity  : Oracle tiada host capacity (cuba semula)
+    - rate_limit: 429 TooManyRequests (backoff panjang)
+    - transient : ralat rangkaian / 5xx sementara (cuba semula)
+    - fatal     : ralat kebenaran / konfigurasi (berhenti)
+    """
+    msg = str(exc)
+    low = msg.lower()
+    status = getattr(exc, "status", None)
+    name = type(exc).__name__
+    if is_capacity_error(exc):
+        return "capacity"
+    if status == 429 or "toomanyrequests" in low:
+        return "rate_limit"
+    if name in _TRANSIENT_NAMES or any(ph in low for ph in _TRANSIENT_PHRASES):
+        return "transient"
+    if isinstance(status, int) and 500 <= status <= 599:
+        return "transient"
+    return "fatal"

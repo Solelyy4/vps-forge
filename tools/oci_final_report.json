@@ -1,0 +1,27 @@
+﻿{
+    "time":  "2027-01-01T10:17:45Z",
+    "launched":  false,
+    "state":  {
+                  "name":  "vpsforge-1",
+                  "shape":  "VM.Standard.A1.Flex",
+                  "sizes":  [
+                                {
+                                    "ocpus":  2,
+                                    "memory_gbs":  12
+                                },
+                                {
+                                    "ocpus":  1,
+                                    "memory_gbs":  6
+                                }
+                            ],
+                  "started_utc":  "2027-01-01T09:38:01Z",
+                  "status":  "error",
+                  "attempts":  30,
+                  "last_reason":  "RequestException: (\"(\u0027Connection aborted.\u0027, ConnectionAbortedError(10053, \u0027An established connection was aborted by the software in your host machine\u0027, None, 10053, None))\", \u0027Request Endpoint: POST https://iaas.ap-singapore-1.oraclecloud.com/20160918/instances See https://docs.oracle.com/en-us/iaas/Content/API/Concep",
+                  "last_attempt_utc":  "2027-01-01T10:16:15Z",
+                  "last_capacity_status":  "OUT_OF_HOST_CAPACITY",
+                  "finished_utc":  "2027-01-01T10:17:36Z"
+              },
+    "post_launch_exit":  null,
+    "evidence_file":  "tools\\post_launch_evidence.json"
+}
