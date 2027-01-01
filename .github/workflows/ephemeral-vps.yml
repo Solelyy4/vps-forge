@@ -1,0 +1,79 @@
+name: ephemeral-vps
+
+# Mesin Linux jauh sementara di runner GitHub Actions (percuma, di luar PC operator).
+# Jalankan manual dari repo -> Actions -> ephemeral-vps -> Run workflow.
+# Log masuk dengan kunci PRIVATE yang sepadan dengan PUBLIC_KEY di bawah.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Tempoh mesin hidup (minit, maks 350)"
+        default: "60"
+      username:
+        description: "Nama user SSH"
+        default: "vpsforge"
+
+permissions:
+  contents: read
+
+jobs:
+  vps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 355
+    env:
+      SSH_PUBLIC_KEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPppq9ZLoeMRlU1I7hksMNrydjZfvpyS3p+hGbwLn3+Z vpsforge"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Sediakan SSH server
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq openssh-server wireguard-tools cloud-init
+          sudo mkdir -p /var/run/sshd
+          echo "${{ inputs.username || 'vpsforge' }} ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/vpsforge >/dev/null
+          sudo chmod 440 /etc/sudoers.d/vpsforge
+
+      - name: Cipta user + kunci + tunel
+        run: |
+          set -euo pipefail
+          USER_NAME="${{ inputs.username || 'vpsforge' }}"
+          MINUTES="${{ inputs.minutes || '60' }}"
+          if [ "$MINUTES" -gt 350 ]; then MINUTES=350; fi
+          id -u "$USER_NAME" >/dev/null 2>&1 || sudo useradd -m -s /bin/bash -G sudo "$USER_NAME"
+          sudo mkdir -p "/home/$USER_NAME/.ssh"
+          echo "$SSH_PUBLIC_KEY" | sudo tee "/home/$USER_NAME/.ssh/authorized_keys" >/dev/null
+          sudo chown -R "$USER_NAME:$USER_NAME" "/home/$USER_NAME/.ssh"
+          sudo chmod 700 "/home/$USER_NAME/.ssh"
+          sudo chmod 600 "/home/$USER_NAME/.ssh/authorized_keys"
+          sudo sed -i 's/^#\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config
+          sudo sed -i 's/^#\?PubkeyAuthentication.*/PubkeyAuthentication yes/' /etc/ssh/sshd_config
+          sudo systemctl restart ssh || sudo service ssh restart
+
+          # tunel SSH melalui localhost.run (tanpa akaun, tanpa token)
+          ssh-keygen -t ed25519 -N "" -f "$HOME/tunnel_key" -q
+          echo "=== MESEJ TUNEL (cari baris https://... / ssh ... port) ==="
+          ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            -i "$HOME/tunnel_key" -R 0:localhost:22 nokey@localhost.run > tunnel.log 2>&1 &
+          TUNNEL_PID=$!
+          for i in $(seq 1 40); do
+            if grep -qiE "localhost\.run|tunneled with|ssh .*-p [0-9]+" tunnel.log; then break; fi
+            sleep 2
+          done
+          echo "--- tunnel.log ---"
+          cat tunnel.log
+          echo "--- lipatan ---"
+          grep -oE "[a-zA-Z0-9._-]+\.lhr\.life|ssh [^ ]+@[^ ]+|ssh -R [^ ]+ nokey@localhost\.run" tunnel.log || true
+          grep -oE "[0-9]+\.lhr\.life" tunnel.log | head -n 1 || true
+
+          echo "=== BUKTI: hostname, kernel, CPU, RAM, disk ==="
+          hostname
+          uname -a
+          nproc
+          free -h
+          df -h / | tail -n 1
+          echo "=== BUKTI: wg-quick ==="
+          wg-quick --version || true
+
+          echo "=== Mesin hidup selama $MINUTES minit ==="
+          sleep $((MINUTES * 60))
+          kill $TUNNEL_PID || true
