@@ -7,4 +7,6 @@ bundle-oci/
 runcmd.sh
 tools/oci_launch_state.json
 tools/oci_launch_state.json.tmp
+tools/oci_final_report.json
+tools/post_launch_evidence.json
 tools/_*.sh
