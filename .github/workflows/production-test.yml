@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python - <<'PY'
+          sudo "$(which python)" - <<'PY'
           import os, yaml
           d = yaml.safe_load(open('bundle/cloud-config.yaml', encoding='utf-8'))
           for f in d['write_files']:
