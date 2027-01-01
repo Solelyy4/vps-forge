@@ -75,7 +75,7 @@ jobs:
             cat tunnel-pinggy.log || true
           fi
           echo "--- endpoint dikesan ---"
-          ENDPOINT=$(grep -hoE "(tcp://)?[a-zA-Z0-9._-]+\.(serveo\.net|pinggy\.io|pinggy\.link):[0-9]+" \
+          ENDPOINT=$(grep -hoE "(tcp://)?[a-zA-Z0-9._-]+\.(serveo\.net|pinggy\.io|pinggy\.link|pinggy-free\.link|pinggy-free\.io):[0-9]+" \
             tunnel-serveo.log tunnel-pinggy.log 2>/dev/null | sort -u | head -n 1 || true)
           echo "$ENDPOINT"
           if [ -n "$ENDPOINT" ]; then
