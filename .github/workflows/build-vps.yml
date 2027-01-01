@@ -1,0 +1,99 @@
+name: build-vps
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      hostname:
+        description: "Hostname VM"
+        default: "myvps"
+      clients:
+        description: "Bilangan WireGuard client"
+        default: "2"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Pasang kebergantungan
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyyaml cryptography jsonschema cloud-init
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wireguard-tools shellcheck
+      - name: Versi
+        run: |
+          python --version
+          cloud-init --version
+          shellcheck --version | head -n 3
+          wg --version
+      - name: Unit test
+        run: python -m unittest discover -s tests -v
+      - name: Bina bundle
+        run: |
+          python -m vpsforge build --out bundle --provider oracle \
+            --hostname "${{ inputs.hostname || 'myvps' }}" \
+            --clients "${{ inputs.clients || '2' }}" \
+            --ttyd --code-server --overwrite | tee build.log
+      - name: Validasi cloud-init rasmi
+        run: |
+          cloud-init schema --config-file bundle/cloud-config.yaml --annotate
+      - name: Validasi runcmd dengan shellcheck
+        run: |
+          python - <<'PY'
+          import yaml
+          d = yaml.safe_load(open('bundle/cloud-config.yaml', encoding='utf-8'))
+          with open('runcmd.sh', 'w', encoding='utf-8') as f:
+              f.write('#!/bin/bash\n' + '\n'.join(d['runcmd']) + '\n')
+          print(f"runcmd: {len(d['runcmd'])} baris")
+          PY
+          shellcheck -s bash -S warning runcmd.sh
+      - name: Validasi konfigurasi WireGuard
+        run: |
+          sudo install -d -m 700 /etc/wireguard
+          sudo cp bundle/wg/client-1.conf /etc/wireguard/wgtest0.conf
+          sudo chmod 600 /etc/wireguard/wgtest0.conf
+          sudo wg-quick strip wgtest0 | head -n 20
+          python - <<'PY'
+          import yaml
+          d = yaml.safe_load(open('bundle/cloud-config.yaml', encoding='utf-8'))
+          wg = [f for f in d['write_files'] if f['path'] == '/etc/wireguard/wg0.conf'][0]
+          open('/tmp/wg0.conf', 'w', encoding='utf-8').write(wg['content'])
+          PY
+          sudo cp /tmp/wg0.conf /etc/wireguard/wg0.conf
+          sudo chmod 600 /etc/wireguard/wg0.conf
+          sudo wg-quick strip wg0
+      - name: Uji kunci SSH dengan ssh-keygen
+        run: |
+          ssh-keygen -y -f bundle/keys/id_ed25519
+          ssh-keygen -lf bundle/keys/id_ed25519.pub
+      - name: Ringkasan
+        run: |
+          python - <<'PY'
+          import json
+          m = json.load(open('bundle/manifest.json', encoding='utf-8'))
+          print("hostname       :", m["hostname"])
+          print("ssh fingerprint:", m["ssh_fingerprint"])
+          print("wg server pub  :", m["wg_server_public_key"])
+          print("ttyd            :", m["ttyd"]["enabled"], m["ttyd"]["port"])
+          print("code-server     :", m["code_server"]["enabled"], m["code_server"]["port"])
+          print("cloud-init ok  :", m["cloud_init"]["ok"])
+          PY
+      - name: Simpan artifact bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: vps-forge-bundle
+          path: |
+            bundle/
+            build.log
+            runcmd.sh
+          retention-days: 14

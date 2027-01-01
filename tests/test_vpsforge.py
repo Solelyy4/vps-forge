@@ -1,0 +1,215 @@
+"""Ujian untuk vpsforge. Jalankan: python -m unittest discover -s tests -v"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from vpsforge import catalog
+from vpsforge.cloudinit import build_client_conf, build_cloud_config, build_wireguard_conf
+from vpsforge.deploy import build_bundle, validate_cloud_config
+from vpsforge.keys import generate_keypair, write_keypair
+from vpsforge.net import IPPlan, gen_wg_key, pub_from_priv
+
+
+class TestCatalog(unittest.TestCase):
+    def test_required_providers_present(self):
+        ids = {p.id for p in catalog.PROVIDERS}
+        for must in ("oracle", "gcp", "aws", "azure", "ghstudent", "github-codespaces"):
+            self.assertIn(must, ids)
+
+    def test_oracle_specs(self):
+        p = catalog.provider_by_id("oracle")
+        joined = " ".join(p.specs)
+        self.assertIn("12 GB", joined)
+        self.assertIn("A1", joined)
+        self.assertIn("200 GB", joined)
+
+    def test_render_md(self):
+        md = catalog.render_catalog_md()
+        self.assertIn("Oracle Cloud Infrastructure - Always Free", md)
+        self.assertIn("https://www.oracle.com/cloud/free/", md)
+        self.assertIn("2027-01-01", md)
+
+
+class TestKeys(unittest.TestCase):
+    def test_generate_and_format(self):
+        kp = generate_keypair("unit-test")
+        self.assertTrue(kp.private_openssh.startswith("-----BEGIN OPENSSH PRIVATE KEY-----"))
+        self.assertTrue(kp.private_openssh.strip().endswith("-----END OPENSSH PRIVATE KEY-----"))
+        self.assertTrue(kp.public_openssh.startswith("ssh-ed25519 AAAA"))
+        self.assertTrue(kp.public_openssh.endswith(" unit-test"))
+        self.assertTrue(kp.fingerprint.startswith("SHA256:"))
+
+    def test_unique(self):
+        a = generate_keypair("a")
+        b = generate_keypair("a")
+        self.assertNotEqual(a.public_openssh, b.public_openssh)
+
+    def test_write_refuses_overwrite(self):
+        with tempfile.TemporaryDirectory() as d:
+            res = write_keypair(d, "id_ed25519", "x")
+            self.assertTrue(os.path.exists(res["private_key"]))
+            with self.assertRaises(FileExistsError):
+                write_keypair(d, "id_ed25519", "x")
+            res2 = write_keypair(d, "id_ed25519", "x", overwrite=True)
+            self.assertNotEqual(res["public_openssh"], res2["public_openssh"])
+
+
+class TestNet(unittest.TestCase):
+    def test_wg_keypair(self):
+        k = gen_wg_key()
+        self.assertEqual(len(k.private), 44)
+        self.assertEqual(pub_from_priv(k.private), k.public)
+
+    def test_ip_plan(self):
+        plan = IPPlan("10.66.66.0/24", "10.66.66.1")
+        ips = plan.clients(3)
+        self.assertEqual(ips, ["10.66.66.2", "10.66.66.3", "10.66.66.4"])
+
+    def test_ip_plan_invalid(self):
+        with self.assertRaises(ValueError):
+            IPPlan("10.66.66.0/24", "192.168.1.1")
+
+
+class TestCloudInit(unittest.TestCase):
+    def test_requires_ssh_key(self):
+        with self.assertRaises(ValueError):
+            build_cloud_config([])
+
+    def test_basic_structure(self):
+        kp = generate_keypair("t")
+        text = build_cloud_config(
+            [kp.public_openssh], hostname="demo", username="ubuntu",
+            wireguard=None, ttyd=False, code_server=False,
+        )
+        self.assertTrue(text.startswith("#cloud-config\n"))
+        self.assertIn("hostname: demo", text)
+        self.assertIn("disable_root: true", text)
+        self.assertIn("ssh_pwauth: false", text)
+        self.assertIn("ufw --force enable", text)
+        self.assertIn("AllowUsers ubuntu", text)
+        # tiada yaml rosak - validate YAML
+        import yaml
+        data = yaml.safe_load(text)
+        self.assertEqual(data["hostname"], "demo")
+        self.assertIsNone(data.get("wireguard"))
+
+    def test_wireguard_embedded(self):
+        kp = generate_keypair("t")
+        sk = gen_wg_key()
+        ck = gen_wg_key()
+        wg = {
+            "private_key": sk.private,
+            "public_key": sk.public,
+            "address": "10.66.66.1/24",
+            "listen_port": 51820,
+            "peers": [{"name": "c1", "public_key": ck.public, "preshared_key": "x" * 44,
+                         "allowed_ips": "10.66.66.2/32"}],
+        }
+        text = build_cloud_config([kp.public_openssh], wireguard=wg)
+        self.assertIn("/etc/wireguard/wg0.conf", text)
+        self.assertIn(f"PublicKey = {ck.public}", text)
+        self.assertIn("systemctl enable wg-quick@wg0", text)
+        self.assertIn("ufw allow 51820/udp", text)
+        import yaml
+        data = yaml.safe_load(text)
+        wgfile = [f for f in data["write_files"] if f["path"] == "/etc/wireguard/wg0.conf"][0]
+        self.assertEqual(wgfile["permissions"], "0600")
+        self.assertIn("PrivateKey = " + sk.private, wgfile["content"])
+
+    def test_ttyd_random_password(self):
+        kp = generate_keypair("t")
+        a = build_cloud_config([kp.public_openssh], ttyd=True, ttyd_password="abc123")
+        b = build_cloud_config([kp.public_openssh], ttyd=True, ttyd_password="zzz999")
+        self.assertIn("admin:abc123", a)
+        self.assertIn("admin:zzz999", b)
+        self.assertIn("ttyd.service", a)
+
+    def test_client_conf(self):
+        conf = build_client_conf(
+            private_key="PRIV", address="10.66.66.2/32", server_public_key="SRV",
+            endpoint="1.2.3.4:51820", preshared_key="PSK",
+        )
+        self.assertIn("PrivateKey = PRIV", conf)
+        self.assertIn("Address = 10.66.66.2/32", conf)
+        self.assertIn("Endpoint = 1.2.3.4:51820", conf)
+        self.assertIn("PresharedKey = PSK", conf)
+        self.assertIn("PersistentKeepalive = 25", conf)
+
+    def test_wireguard_conf_default_iface(self):
+        conf = build_wireguard_conf({"private_key": "K", "peers": []})
+        self.assertIn("MASQUERADE", conf)
+        self.assertIn("ip route show default", conf)
+
+
+class TestBundle(unittest.TestCase):
+    def test_full_bundle(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "bundle")
+            s = build_bundle(
+                out, provider_id="oracle", hostname="testvps", wireguard=True,
+                wg_clients=2, ttyd=True, code_server=True, validate=False,
+            )
+            p = Path(out)
+            for f in ("cloud-config.yaml", "main.tf", "README.md", "manifest.json",
+                      "keys/id_ed25519", "keys/id_ed25519.pub",
+                      "wg/client-1.conf", "wg/client-2.conf"):
+                self.assertTrue((p / f).exists(), f"hilang: {f}")
+            self.assertTrue(s["cloud_init"]["ok"])
+            self.assertTrue(s["ttyd"]["enabled"])
+            self.assertTrue(s["code_server"]["enabled"])
+            self.assertIn("myvps".replace("my", "test"), (p / "README.md").read_text(encoding="utf-8"))
+            wg1 = (p / "wg/client-1.conf").read_text(encoding="utf-8")
+            self.assertIn("REPLACE_ENDPOINT_IP:51820", wg1)
+            # server conf mesti ada key public client-1
+            srv = s["wg_clients"][0]["public_key"]
+            cc = (p / "cloud-config.yaml").read_text(encoding="utf-8")
+            self.assertIn(srv, cc)
+
+    def test_endpoint_replacement(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "bundle")
+            build_bundle(out, endpoint="5.6.7.8:51820", validate=False)
+            wg1 = (Path(out) / "wg/client-1.conf").read_text(encoding="utf-8")
+            self.assertIn("Endpoint = 5.6.7.8:51820", wg1)
+
+    def test_refuses_non_empty(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "bundle")
+            build_bundle(out, validate=False)
+            with self.assertRaises(FileExistsError):
+                build_bundle(out, validate=False)
+
+    def test_validate_rejects_bad(self):
+        self.assertFalse(validate_cloud_config("hello: world\n")["ok"])
+        self.assertFalse(validate_cloud_config("#cloud-config\n: bad yaml: [")["ok"])
+        ok = validate_cloud_config("#cloud-config\nhostname: x\nusers: []\n")
+        self.assertTrue(ok["ok"])
+
+    def test_validate_schema_unknown_key(self):
+        schema = {"properties": {"hostname": {}, "users": {}, "runcmd": {}}}
+        res = validate_cloud_config("#cloud-config\nhostname: x\nusers: []\nbogus_key: 1\n", schema)
+        self.assertFalse(res["ok"])
+        self.assertTrue(any("bogus_key" in e for e in res["errors"]))
+
+    def test_validate_real_schema(self):
+        schema = {
+            "properties": {
+                "hostname": {"type": "string"},
+                "users": {"type": "array"},
+                "runcmd": {"type": "array"},
+            }
+        }
+        res = validate_cloud_config("#cloud-config\nhostname: x\nusers: []\nruncmd: []\n", schema)
+        self.assertTrue(res["ok"], res["errors"])
+
+
+if __name__ == "__main__":
+    unittest.main()
